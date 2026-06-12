@@ -1,0 +1,98 @@
+# Single source of truth for the 52-bay parking lot
+# Layout: 2 rows × 26 bays along a central drive aisle
+# Row A: north side  (y > 0)
+# Row B: south side  (y < 0)
+# Aisle: y = 0, runs along the X axis
+
+lot:
+  name: "Lot-Alpha"
+  n_rows: 2
+  n_bays_per_row: 26
+  bay_width: 2.6        # metres, along row (X axis)
+  bay_depth: 5.0        # metres, perpendicular to row (Y axis)
+  row_length: 67.6      # 26 * 2.6
+  aisle_width: 6.0      # drive aisle between rows
+  origin: [0.0, 0.0]    # south-west corner of bay A-0
+
+# Bay polygons are computed at runtime from the layout above.
+# Bay IDs are strings: "A00"–"A25" (row A, north, y in [3, 8])
+#                      "B00"–"B25" (row B, south, y in [-8, -3])
+
+sensors:
+  # 4 solid-state LiDAR units on 5 m poles in the central aisle
+  # Positions: 14%, 38%, 62%, 86% of row_length
+  - id: S0
+    x: 9.464     # 0.14 * 67.6
+    y: 0.0
+    z: 5.0
+    range_m: 80.0
+    hz: 20
+    fov_h_deg: 120.0
+    fov_v_deg: 30.0
+    points_per_scan: 5000
+
+  - id: S1
+    x: 25.688    # 0.38 * 67.6
+    y: 0.0
+    z: 5.0
+    range_m: 80.0
+    hz: 20
+    fov_h_deg: 120.0
+    fov_v_deg: 30.0
+    points_per_scan: 5000
+
+  - id: S2
+    x: 41.912    # 0.62 * 67.6
+    y: 0.0
+    z: 5.0
+    range_m: 80.0
+    hz: 20
+    fov_h_deg: 120.0
+    fov_v_deg: 30.0
+    points_per_scan: 5000
+
+  - id: S3
+    x: 58.136    # 0.86 * 67.6
+    y: 0.0
+    z: 5.0
+    range_m: 80.0
+    hz: 20
+    fov_h_deg: 120.0
+    fov_v_deg: 30.0
+    points_per_scan: 5000
+
+# Car mesh parameters
+cars:
+  length_mean: 4.4      # metres
+  length_std: 0.3
+  width_mean: 1.85
+  width_std: 0.1
+  height_mean: 1.5
+  height_std: 0.15
+  position_jitter: 0.2  # std of uniform noise inside bay (metres)
+  bad_parking_prob: 0.05  # probability a car straddles two bays
+
+pedestrians:
+  height_mean: 1.7
+  height_std: 0.1
+  radius: 0.3
+  max_per_frame: 3
+
+# Noise / degradation parameters
+noise:
+  range_noise_std_clear: 0.02    # metres, dust_level = 0
+  range_noise_std_storm: 0.15    # metres, dust_level = 1
+  dropout_rate_clear: 0.01       # fraction of points dropped, dust=0
+  dropout_rate_storm: 0.70       # fraction of points dropped, dust=1
+  max_range_clear: 80.0          # metres
+  max_range_storm: 20.0          # metres
+
+# Geometric detector thresholds
+detector:
+  ground_z_tolerance: 0.15       # metres above fitted ground plane
+  min_points_occupied: 8         # min points in bay to consider occupied
+  min_cluster_points: 5          # DBSCAN min_samples
+  cluster_eps: 0.5               # DBSCAN eps in metres
+  min_cluster_height: 0.3        # metres; clusters shorter than this are debris
+  smoothing_n_frames: 3          # frames needed to flip state (hysteresis)
+  confidence_slope: 0.1          # per extra point above threshold

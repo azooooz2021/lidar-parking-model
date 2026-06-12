@@ -1,0 +1,1 @@
+"""Synthetic LiDAR lot simulator."""
