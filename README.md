@@ -65,8 +65,9 @@ python -m parking.detect.train --epochs 20 --export-onnx --out models/
 # Phase 4 — evaluate both detectors across dust levels
 python -m parking.eval --dust-levels 0.0 0.1 0.3 0.5 0.8
 
-# Phase 4 — start the FastAPI service
+# Phase 4 — start the FastAPI service + web dashboard
 uvicorn parking.api.app:app --reload
+# then open http://localhost:8000 in a browser
 
 # Run all tests
 pytest -v
@@ -96,6 +97,40 @@ Y
 └──────────────────────── X
     0                 67.6 m
 ```
+
+## Web Dashboard
+
+`uvicorn parking.api.app:app` serves a live dashboard at `http://localhost:8000`:
+
+- **Live lot map** — all 52 bays rendered to scale over WebSocket at 20 Hz,
+  coloured by detected state (free / occupied / uncertain), with sensor positions.
+- **Ground-truth validation** — a white dot marks bays where a car is actually
+  present; a dashed orange outline flags bays where the prediction disagrees
+  with ground truth. A rolling live-accuracy figure is shown in the stats bar.
+- **Runtime controls** — a dust slider (0 → 1) injects sandstorm degradation on
+  the fly, and a detector selector hot-swaps between the geometric baseline and
+  the learned pillar model (`models/pillar_best.pt`).
+- **Sensor health** — per-sensor point-density status, polled every 2 s.
+- **Offline evaluation table** — renders `data/eval_results.json` produced by
+  `python -m parking.eval --out data/eval_results.md` (writes both `.md` and `.json`).
+
+API endpoints: `GET /bays`, `GET /layout`, `GET /health`, `GET /eval`,
+`POST /control {dust_level, detector}`, `WS /stream`.
+
+## Evaluation Results
+
+25 scenarios × 52 bays per dust level, temporal smoother warmed up per scenario
+(`python -m parking.eval --dust-levels 0.0 0.1 0.3 0.5 0.8 --frames 25 --pillar-model models/pillar_best.pt`):
+
+| Dust | Geo Acc | Geo P | Geo R | Geo F1 | Pillar Acc | Pillar P | Pillar R | Pillar F1 |
+|------|---------|-------|-------|--------|------------|----------|----------|-----------|
+| 0.00 | 0.998 | 0.997 | 1.000 | 0.999 | 0.992 | 0.994 | 0.992 | 0.993 |
+| 0.10 | 0.999 | 0.999 | 1.000 | 0.999 | 0.996 | 0.997 | 0.996 | 0.997 |
+| 0.30 | 0.996 | 0.994 | 1.000 | 0.997 | 0.996 | 0.996 | 0.997 | 0.997 |
+| 0.50 | 0.994 | 0.990 | 1.000 | 0.995 | 0.992 | 0.992 | 0.995 | 0.994 |
+| 0.80 | 0.994 | 0.990 | 1.000 | 0.995 | 0.992 | 0.995 | 0.992 | 0.994 |
+
+Both detectors stay above 99 % accuracy even at dust level 0.8 (severe sandstorm).
 
 ## Dust / Saudi Climate Model
 

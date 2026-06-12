@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from dataclasses import asdict
 from pathlib import Path
 
 from parking.config import load_config
@@ -53,7 +55,13 @@ def main() -> None:
 
     if args.out:
         args.out.write_text(table)
-        print(f"\nResults saved to {args.out}")
+        json_path = args.out.with_suffix(".json")
+        json_path.write_text(json.dumps({
+            "frames_per_level": args.frames,
+            "geometric": [asdict(r) for r in geo_results],
+            "pillar": [asdict(r) for r in pillar_results] if pillar_results else None,
+        }, indent=2))
+        print(f"\nResults saved to {args.out} and {json_path}")
 
 
 if __name__ == "__main__":

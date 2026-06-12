@@ -83,6 +83,7 @@ class LotSimulator:
         dust_level: float = 0.0,
         timestamp: float = 0.0,
         occupancy_prob: float = 0.6,
+        labels: dict[str, bool] | None = None,
     ) -> LotFrame:
         """Generate one merged frame.
 
@@ -90,6 +91,8 @@ class LotSimulator:
             dust_level: 0 = clear, 1 = severe sandstorm.
             timestamp: seconds since epoch.
             occupancy_prob: prior probability each bay is occupied.
+            labels: fixed bay_id -> occupied mapping; when given, overrides
+                the random occupancy roll (used for persistent-lot streaming).
         """
         rng = self.rng
         cfg = self.cfg
@@ -97,9 +100,12 @@ class LotSimulator:
         car_cfg = cfg.cars
 
         # --- decide which bays are occupied ---
-        occupied: dict[str, bool] = {}
-        for bay_id in self._bay_ids:
-            occupied[bay_id] = bool(rng.random() < occupancy_prob)
+        if labels is not None:
+            occupied = {bay_id: bool(labels.get(bay_id, False)) for bay_id in self._bay_ids}
+        else:
+            occupied = {
+                bay_id: bool(rng.random() < occupancy_prob) for bay_id in self._bay_ids
+            }
 
         all_pts: list[NDArray[np.float32]] = []
 
