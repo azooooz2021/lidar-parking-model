@@ -1,89 +1,100 @@
-# LiDAR Smart Parking — Occupancy Detection Model
+# 🅿️ LiDAR Smart Parking
 
-End-to-end pipeline for detecting parking bay occupancy from synthetic LiDAR
-point clouds. Designed for a 52-bay outdoor lot with 4 solid-state sensors,
-targeting deployment on an NVIDIA Jetson edge device.
+**Can you tell which parking bays are occupied using nothing but LiDAR point clouds — even in the middle of a Saudi sandstorm?**
 
-## Architecture
+This project answers that question with a complete, working pipeline: a physics-inspired simulator that generates realistic LiDAR scans of a 52-bay parking lot, two different detection approaches (one classic geometry, one deep learning), an evaluation harness that stress-tests both under increasing dust, and a live web dashboard where you can watch it all happen in real time.
 
-```mermaid
-flowchart TD
-    A[configs/lot.yaml\nsingle source of truth] --> B[sim/\nSynthetic Simulator]
-    B -->|LotFrame\npoints + GT labels| C[detect/geometric.py\nRANSAC · PiP · DBSCAN\nTemporal smoother]
-    B -->|LotFrame| D[detect/pillars.py\nPillar encoder · BEV CNN]
-    C --> E[eval/\nAccuracy · P/R · F1\nper dust level]
-    D --> E
-    C --> F[api/app.py\nFastAPI service]
-    D --> F
-    F -->|GET /bays| G[REST client]
-    F -->|WS /stream| H[WebSocket client]
-    F -->|GET /health| I[Ops dashboard]
+Everything runs on a laptop. No real LiDAR hardware needed — the simulator *is* the lot.
+
+## The Dashboard
+
+Start the server, open your browser, and watch the lot live:
+
+```bash
+uvicorn parking.api.app:app
+# → http://localhost:8000
 ```
 
-## Project Layout
+![Live dashboard — lot map with real-time occupancy, ground-truth validation, dust slider and detector switching](docs/dashboard.png)
 
-```
-lidar-parking-model/
-├── configs/lot.yaml          # Bay geometry, sensor poses, noise params
-├── src/parking/
-│   ├── config.py             # Config loader + LotConfig dataclass
-│   ├── sim/                  # Phase 1: synthetic lot simulator
-│   │   ├── geometry.py       # Box/cylinder/ground mesh samplers
-│   │   ├── sensor.py         # FOV filter + dust degradation
-│   │   ├── simulator.py      # LotSimulator — generates LotFrames
-│   │   └── __main__.py       # CLI: python -m parking.sim
-│   ├── detect/
-│   │   ├── geometric.py      # Phase 2: RANSAC → PiP → DBSCAN → smoother
-│   │   ├── pillars.py        # Phase 3: pillar encoder + BEV CNN
-│   │   └── train.py          # Training script + ONNX export
-│   ├── eval/
-│   │   ├── harness.py        # Phase 4: evaluation loop + Markdown table
-│   │   └── __main__.py       # CLI: python -m parking.eval
-│   └── api/
-│       └── app.py            # FastAPI: /bays  /stream  /health
-├── tests/                    # pytest suite (one file per phase)
-├── demo.py                   # Live terminal demo (Rich UI)
-├── pyproject.toml
-└── requirements.txt
-```
+What you're looking at:
+
+- 🟩🟥 **Live lot map** — all 52 bays, streamed over WebSocket at 20 Hz. Green is free, red is occupied, yellow is uncertain.
+- ⚪ **Ground-truth dots** — a white dot means a car is *actually* parked there. If a bay's prediction disagrees with reality, it gets a dashed orange outline and counts toward "Mismatches".
+- 🌪️ **Dust slider** — drag it and watch a sandstorm roll in: the point cloud thins out (31k → 18k points at dust 0.6) and the detectors have to work harder.
+- 🔁 **Detector switch** — hot-swap between the geometric baseline and the trained neural network, live, and compare their rolling accuracy.
+- 📡 **Sensor health** — per-sensor point density, so you'd notice a dead sensor immediately.
+- 📊 **Evaluation table** — the offline benchmark results, rendered right in the page.
+
+## How It Was Made
+
+The project was built in five phases, each one a working, tested milestone:
+
+**Phase 1 — Simulate the lot.** Instead of buying four LiDAR sensors and a parking lot, we built a synthetic one. The simulator samples point clouds from car-shaped boxes, pedestrian cylinders, and a ground plane, then runs them through each sensor's field-of-view and range limits. A "dust" parameter (0 = clear day, 1 = severe sandstorm) adds range noise, random point dropout, and shrinks the maximum range — modeled on what sand actually does to LiDAR returns.
+
+**Phase 2 — The classic approach.** A geometric detector that needs zero training: RANSAC strips away the ground plane, point-in-polygon assigns the remaining points to bays, DBSCAN clusters them to reject stray noise, and a temporal smoother stops the answer flickering between frames. Old-school computer vision, and it works remarkably well.
+
+**Phase 3 — The learned approach.** A small neural network (~200K parameters — tiny by deep learning standards) inspired by PointPillars: each bay's points are rasterized into a bird's-eye-view grid, and a compact 2D CNN decides "car or no car". It's trained entirely on simulator data and exports to ONNX so it could run on an NVIDIA Jetson at the edge.
+
+**Phase 4 — Prove it works.** An evaluation harness that freezes a random occupancy pattern, lets the temporal smoother settle, then grades every bay against ground truth — repeated across hundreds of scenarios and five dust levels. Plus a FastAPI service exposing the whole thing as a REST + WebSocket API.
+
+**Phase 5 — See it work.** The live dashboard above: a single self-contained HTML page (no build step, no framework) that draws the lot as SVG and validates predictions against ground truth in real time.
+
+## The Results
+
+Both detectors were benchmarked on 25 scenarios × 52 bays per dust level:
+
+| Dust level | Geometric accuracy | Neural net accuracy |
+|------------|-------------------|---------------------|
+| 0.0 (clear day) | 99.8% | 99.2% |
+| 0.1 | 99.9% | 99.6% |
+| 0.3 | 99.6% | 99.6% |
+| 0.5 | 99.4% | 99.2% |
+| 0.8 (severe sandstorm) | **99.4%** | **99.2%** |
+
+The headline: **both detectors stay above 99% accuracy even in a severe sandstorm.** Full precision/recall/F1 breakdown lives in `data/eval_results.md` after you run the eval.
+
+## Technology Stack
+
+| Layer | Tech | Why |
+|-------|------|-----|
+| Simulation | **NumPy** + **Shapely** | Fast vectorized point sampling; polygon math for bays |
+| Geometric detector | **scikit-learn** (DBSCAN) + custom RANSAC | No training data needed, fully explainable |
+| Learned detector | **PyTorch** → **ONNX** | ~200K-param pillar/BEV CNN, Jetson-deployable via ONNX Runtime |
+| API | **FastAPI** + **WebSockets** | Async REST + 20 Hz live streaming from one process |
+| Dashboard | **Vanilla JS + SVG** | Single HTML file, zero build step, served by the API itself |
+| Testing | **pytest** (29 tests) | Every phase has its own test file |
+| Config | **YAML** (`configs/lot.yaml`) | One source of truth for bay geometry, sensors, and noise |
 
 ## Quickstart
 
 ```bash
-# Install
+# install (Python 3.11+)
 pip install -e ".[dev]"
 
-# Phase 1 — generate 200 frames at dust level 0.3
+# run the tests
+pytest -v
+
+# generate synthetic frames
 python -m parking.sim --frames 200 --dust 0.3 --out data/
 
-# Phase 2 — smoke test the geometric detector (runs with demo.py)
-python demo.py --dust 0.0 --fps 5 --duration 10
-
-# Phase 3 — train the pillar model and export to ONNX
+# train the neural net + export ONNX
 python -m parking.detect.train --epochs 20 --export-onnx --out models/
 
-# Phase 4 — evaluate both detectors across dust levels
-python -m parking.eval --dust-levels 0.0 0.1 0.3 0.5 0.8
+# benchmark both detectors across dust levels
+python -m parking.eval --dust-levels 0.0 0.1 0.3 0.5 0.8 \
+    --pillar-model models/pillar_best.pt --out data/eval_results.md
 
-# Phase 4 — start the FastAPI service + web dashboard
-uvicorn parking.api.app:app --reload
-# then open http://localhost:8000 in a browser
-
-# Run all tests
-pytest -v
+# launch the live dashboard
+uvicorn parking.api.app:app
+# → open http://localhost:8000
 ```
 
-## Lot Geometry
+There's also a terminal-only demo if you don't want a browser: `python demo.py --dust 0.3`.
 
-| Parameter | Value |
-|-----------|-------|
-| Bays | 52 (2 rows × 26) |
-| Bay size | 2.6 m × 5.0 m |
-| Row length | 67.6 m |
-| Aisle width | 6.0 m |
-| Sensors | 4 × solid-state LiDAR, 5 m poles |
-| Sensor positions | 14%, 38%, 62%, 86% of row length |
-| LiDAR range | 80 m (20 Hz) |
+## The Simulated Lot
+
+A 52-bay outdoor lot (2 rows × 26 bays, each 2.6 m × 5.0 m) watched by four solid-state LiDAR sensors on 5 m poles along the central aisle:
 
 ```
 Y
@@ -98,55 +109,38 @@ Y
     0                 67.6 m
 ```
 
-## Web Dashboard
-
-`uvicorn parking.api.app:app` serves a live dashboard at `http://localhost:8000`:
-
-- **Live lot map** — all 52 bays rendered to scale over WebSocket at 20 Hz,
-  coloured by detected state (free / occupied / uncertain), with sensor positions.
-- **Ground-truth validation** — a white dot marks bays where a car is actually
-  present; a dashed orange outline flags bays where the prediction disagrees
-  with ground truth. A rolling live-accuracy figure is shown in the stats bar.
-- **Runtime controls** — a dust slider (0 → 1) injects sandstorm degradation on
-  the fly, and a detector selector hot-swaps between the geometric baseline and
-  the learned pillar model (`models/pillar_best.pt`).
-- **Sensor health** — per-sensor point-density status, polled every 2 s.
-- **Offline evaluation table** — renders `data/eval_results.json` produced by
-  `python -m parking.eval --out data/eval_results.md` (writes both `.md` and `.json`).
-
-API endpoints: `GET /bays`, `GET /layout`, `GET /health`, `GET /eval`,
-`POST /control {dust_level, detector}`, `WS /stream`.
-
-## Evaluation Results
-
-25 scenarios × 52 bays per dust level, temporal smoother warmed up per scenario
-(`python -m parking.eval --dust-levels 0.0 0.1 0.3 0.5 0.8 --frames 25 --pillar-model models/pillar_best.pt`):
-
-| Dust | Geo Acc | Geo P | Geo R | Geo F1 | Pillar Acc | Pillar P | Pillar R | Pillar F1 |
-|------|---------|-------|-------|--------|------------|----------|----------|-----------|
-| 0.00 | 0.998 | 0.997 | 1.000 | 0.999 | 0.992 | 0.994 | 0.992 | 0.993 |
-| 0.10 | 0.999 | 0.999 | 1.000 | 0.999 | 0.996 | 0.997 | 0.996 | 0.997 |
-| 0.30 | 0.996 | 0.994 | 1.000 | 0.997 | 0.996 | 0.996 | 0.997 | 0.997 |
-| 0.50 | 0.994 | 0.990 | 1.000 | 0.995 | 0.992 | 0.992 | 0.995 | 0.994 |
-| 0.80 | 0.994 | 0.990 | 1.000 | 0.995 | 0.992 | 0.995 | 0.992 | 0.994 |
-
-Both detectors stay above 99 % accuracy even at dust level 0.8 (severe sandstorm).
-
-## Dust / Saudi Climate Model
+The dust model interpolates between a clear day and a full sandstorm:
 
 | Parameter | Clear (0) | Sandstorm (1) |
 |-----------|-----------|---------------|
 | Range noise (σ) | 2 cm | 15 cm |
-| Point dropout | 1 % | 70 % |
-| Max range | 80 m | 20 m |
+| Point dropout | 1% | 70% |
+| Max sensing range | 80 m | 20 m |
 
-## ONNX Export
+## Project Layout
 
-The pillar model is exported with a fixed `(B, 32, 16, 8)` BEV input tensor,
-compatible with TensorRT on the Jetson:
-
-```bash
-python -m parking.detect.train --epochs 1 --export-onnx --out models/
-# Produces: models/pillar_best.onnx
-# Verified with onnxruntime; max logit diff < 1e-4
 ```
+lidar-parking-model/
+├── configs/lot.yaml          # bay geometry, sensor poses, noise params
+├── src/parking/
+│   ├── sim/                  # Phase 1 — synthetic LiDAR simulator
+│   ├── detect/geometric.py   # Phase 2 — RANSAC + DBSCAN baseline
+│   ├── detect/pillars.py     # Phase 3 — pillar/BEV neural net (+ train.py)
+│   ├── eval/                 # Phase 4 — benchmark harness
+│   └── api/                  # Phase 4/5 — FastAPI service + dashboard
+├── tests/                    # pytest suite, one file per phase
+├── docs/dashboard.png        # dashboard screenshot
+└── demo.py                   # terminal demo (Rich)
+```
+
+## API Reference
+
+| Endpoint | What it does |
+|----------|--------------|
+| `GET /` | The dashboard |
+| `GET /bays` | Current occupancy of all 52 bays |
+| `GET /layout` | Lot geometry for rendering |
+| `GET /health` | Per-sensor point-density health |
+| `GET /eval` | Saved benchmark results |
+| `POST /control` | Set `{"dust_level": 0-1, "detector": "geometric"|"pillar"}` |
+| `WS /stream` | Live bay states + ground truth + rolling accuracy, 20 Hz |
