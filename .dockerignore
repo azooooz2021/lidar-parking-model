@@ -1,0 +1,17 @@
+.git
+.venv
+.claude
+.pytest_cache
+.ruff_cache
+__pycache__
+**/__pycache__
+*.pyc
+*.egg-info
+data
+models
+docs
+tests
+demo.py
+Dockerfile
+docker-compose.yml
+README.md

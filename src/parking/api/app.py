@@ -34,7 +34,16 @@ from parking.sim.simulator import LotSimulator
 
 _STATIC_DIR = Path(__file__).parent / "static"
 _EVAL_RESULTS = Path(__file__).parents[3] / "data" / "eval_results.json"
-_PILLAR_MODEL = Path(__file__).parents[3] / "models" / "pillar_best.pt"
+_MODELS_DIR = Path(__file__).parents[3] / "models"
+
+
+def _find_pillar_model() -> Path | None:
+    """Prefer the ONNX export (runs without torch); fall back to the .pt."""
+    for name in ("pillar_best.onnx", "pillar_best.pt"):
+        path = _MODELS_DIR / name
+        if path.exists():
+            return path
+    return None
 
 # ---------------------------------------------------------------------------
 # App-level shared state
@@ -81,7 +90,7 @@ def _get_pillar_detector():
     global _pillar_detector
     if _pillar_detector is None:
         from parking.detect.pillars import PillarDetector
-        _pillar_detector = PillarDetector(_PILLAR_MODEL, _cfg.all_bay_polygons())
+        _pillar_detector = PillarDetector(_find_pillar_model(), _cfg.all_bay_polygons())
     return _pillar_detector
 
 
@@ -209,7 +218,7 @@ async def get_layout() -> JSONResponse:
             {"id": s.id, "x": s.x, "y": s.y, "z": s.z, "range_m": s.range_m}
             for s in _cfg.sensors
         ],
-        "detectors": ["geometric"] + (["pillar"] if _PILLAR_MODEL.exists() else []),
+        "detectors": ["geometric"] + (["pillar"] if _find_pillar_model() else []),
     })
 
 
@@ -248,10 +257,10 @@ async def set_control(req: ControlRequest) -> JSONResponse:
     if req.dust_level is not None:
         _dust_level = req.dust_level
     if req.detector is not None:
-        if req.detector == "pillar" and not _PILLAR_MODEL.exists():
+        if req.detector == "pillar" and not _find_pillar_model():
             return JSONResponse(
                 status_code=400,
-                content={"detail": f"Pillar model not found at {_PILLAR_MODEL}"},
+                content={"detail": f"No pillar model found in {_MODELS_DIR}"},
             )
         _active_detector = req.detector
         _accuracy_window.clear()

@@ -15,9 +15,14 @@ from pathlib import Path
 from typing import Sequence
 
 import numpy as np
-import torch
-import torch.nn as nn
 from numpy.typing import NDArray
+
+try:
+    import torch
+    import torch.nn as nn
+    _HAS_TORCH = True
+except ModuleNotFoundError:  # ONNX-only runtime (e.g. the Docker image)
+    _HAS_TORCH = False
 
 # ---------------------------------------------------------------------------
 # Grid constants (fixed for ONNX export)
@@ -30,66 +35,67 @@ N_CHANNELS = 32         # pillar feature channels
 
 
 # ---------------------------------------------------------------------------
-# Pillar feature encoder
+# Torch model definitions (training / .pt inference only — the ONNX path
+# in PillarDetector works without torch installed)
 # ---------------------------------------------------------------------------
 
-class PillarEncoder(nn.Module):
-    """Per-point MLP shared across all pillars, then max-pool per cell."""
+if _HAS_TORCH:
 
-    def __init__(self, in_features: int = N_PILLAR_FEATURES, out_channels: int = N_CHANNELS) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_features, 32),
-            nn.BatchNorm1d(32),
-            nn.ReLU(),
-            nn.Linear(32, out_channels),
-            nn.BatchNorm1d(out_channels),
-            nn.ReLU(),
-        )
+    class PillarEncoder(nn.Module):
+        """Per-point MLP shared across all pillars, then max-pool per cell."""
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B*H*W*P, F)
-        return self.net(x)
+        def __init__(self, in_features: int = N_PILLAR_FEATURES, out_channels: int = N_CHANNELS) -> None:
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Linear(in_features, 32),
+                nn.BatchNorm1d(32),
+                nn.ReLU(),
+                nn.Linear(32, out_channels),
+                nn.BatchNorm1d(out_channels),
+                nn.ReLU(),
+            )
 
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            # x: (B*H*W*P, F)
+            return self.net(x)
 
-class BEVBackbone(nn.Module):
-    """Small 2D CNN that operates on the (C, H, W) BEV canvas."""
+    class BEVBackbone(nn.Module):
+        """Small 2D CNN that operates on the (C, H, W) BEV canvas."""
 
-    def __init__(self, in_channels: int = N_CHANNELS) -> None:
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Conv2d(in_channels, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(),
-            nn.Conv2d(32, 16, 3, padding=1), nn.BatchNorm2d(16), nn.ReLU(),
-            nn.AdaptiveAvgPool2d(1),
-        )
-        self.head = nn.Linear(16, 1)
+        def __init__(self, in_channels: int = N_CHANNELS) -> None:
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Conv2d(in_channels, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(),
+                nn.Conv2d(32, 16, 3, padding=1), nn.BatchNorm2d(16), nn.ReLU(),
+                nn.AdaptiveAvgPool2d(1),
+            )
+            self.head = nn.Linear(16, 1)
 
-    def forward(self, bev: torch.Tensor) -> torch.Tensor:
-        # bev: (B, C, H, W)
-        feat = self.net(bev).flatten(1)   # (B, 16)
-        return self.head(feat).squeeze(1) # (B,)
+        def forward(self, bev: torch.Tensor) -> torch.Tensor:
+            # bev: (B, C, H, W)
+            feat = self.net(bev).flatten(1)   # (B, 16)
+            return self.head(feat).squeeze(1) # (B,)
 
+    class PillarOccupancyNet(nn.Module):
+        """Full model: BEV grid -> occupancy probability."""
 
-class PillarOccupancyNet(nn.Module):
-    """Full model: BEV grid -> occupancy probability."""
+        def __init__(self) -> None:
+            super().__init__()
+            self.encoder = PillarEncoder()
+            self.backbone = BEVBackbone()
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.encoder = PillarEncoder()
-        self.backbone = BEVBackbone()
+        def forward(self, bev: torch.Tensor) -> torch.Tensor:
+            """
+            Args:
+                bev: pre-computed BEV canvas (B, C, H, W) — encoder is called
+                     at voxelisation time so ONNX export uses a single tensor input.
+            Returns:
+                logits (B,) — apply sigmoid for probability.
+            """
+            return self.backbone(bev)
 
-    def forward(self, bev: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            bev: pre-computed BEV canvas (B, C, H, W) — encoder is called
-                 at voxelisation time so ONNX export uses a single tensor input.
-        Returns:
-            logits (B,) — apply sigmoid for probability.
-        """
-        return self.backbone(bev)
-
-    def predict_proba(self, bev: torch.Tensor) -> torch.Tensor:
-        return torch.sigmoid(self.forward(bev))
+        def predict_proba(self, bev: torch.Tensor) -> torch.Tensor:
+            return torch.sigmoid(self.forward(bev))
 
 
 # ---------------------------------------------------------------------------
@@ -171,8 +177,11 @@ class PillarDetector:
         model_path: Path | str,
         bay_polygons: dict[str, list[tuple[float, float]]],
         device: str = "cpu",
-        use_onnx: bool = False,
+        use_onnx: bool | None = None,
     ) -> None:
+        """use_onnx=None auto-detects from the file suffix (.onnx vs .pt)."""
+        if use_onnx is None:
+            use_onnx = str(model_path).endswith(".onnx")
         self._bays = bay_polygons
         self._device = device
         self._use_onnx = use_onnx
@@ -181,6 +190,11 @@ class PillarDetector:
             import onnxruntime as ort
             self._session = ort.InferenceSession(str(model_path))
         else:
+            if not _HAS_TORCH:
+                raise RuntimeError(
+                    "PyTorch is not installed — load the .onnx model instead, "
+                    "or install the [train] extra."
+                )
             self._model = PillarOccupancyNet().to(device)
             state = torch.load(model_path, map_location=device, weights_only=True)
             self._model.load_state_dict(state)

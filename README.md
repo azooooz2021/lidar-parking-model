@@ -64,12 +64,36 @@ The headline: **both detectors stay above 99% accuracy even in a severe sandstor
 | API | **FastAPI** + **WebSockets** | Async REST + 20 Hz live streaming from one process |
 | Dashboard | **Vanilla JS + SVG** | Single HTML file, zero build step, served by the API itself |
 | Testing | **pytest** (29 tests) | Every phase has its own test file |
+| Deployment | **Docker** (multi-stage) | Build stage trains the model; runtime image is torch-free (ONNX only) |
 | Config | **YAML** (`configs/lot.yaml`) | One source of truth for bay geometry, sensors, and noise |
 
 ## Quickstart
 
+### Option A — Docker (recommended for deployment)
+
+One command builds everything — it even trains the neural network inside the
+build, so a fresh clone needs no setup at all:
+
 ```bash
-# install (Python 3.11+)
+docker compose up --build
+# → open http://localhost:8000
+```
+
+The image is multi-stage: a throwaway build stage installs PyTorch (CPU),
+trains the pillar model on synthetic data and exports it to ONNX; the final
+runtime image ships **without PyTorch** — just onnxruntime — keeping it small
+and cloud-friendly. It respects the `PORT` env var, so it deploys unchanged to
+Cloud Run, App Runner, Azure Container Apps, etc.
+
+```bash
+# deploy to Google Cloud Run, for example:
+gcloud run deploy lidar-parking --source . --allow-unauthenticated
+```
+
+### Option B — Local Python
+
+```bash
+# install (Python 3.11+) — [dev] includes torch for training + tests
 pip install -e ".[dev]"
 
 # run the tests
@@ -130,6 +154,8 @@ lidar-parking-model/
 │   └── api/                  # Phase 4/5 — FastAPI service + dashboard
 ├── tests/                    # pytest suite, one file per phase
 ├── docs/dashboard.png        # dashboard screenshot
+├── Dockerfile                # multi-stage: train → slim ONNX runtime
+├── docker-compose.yml
 └── demo.py                   # terminal demo (Rich)
 ```
 

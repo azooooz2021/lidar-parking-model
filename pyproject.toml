@@ -7,14 +7,14 @@ name = "lidar-parking"
 version = "0.1.0"
 description = "LiDAR-based smart parking occupancy detection"
 requires-python = ">=3.11"
+# Runtime-only deps: enough to simulate, run both detectors (pillar model
+# via its ONNX export), and serve the API + dashboard. Training needs [train].
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "scikit-learn>=1.3",
     "pyyaml>=6.0",
     "shapely>=2.0",
-    "torch>=2.1",
-    "onnx>=1.15",
     "onnxruntime>=1.16",
     "fastapi>=0.104",
     "uvicorn[standard]>=0.24",
@@ -24,7 +24,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+train = [
+    "torch>=2.1",
+    "onnx>=1.15",
+]
 dev = [
+    "torch>=2.1",
+    "onnx>=1.15",
     "pytest>=7.4",
     "pytest-asyncio>=0.21",
     "httpx>=0.25",

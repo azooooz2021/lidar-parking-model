@@ -1,16 +1,20 @@
+# Full dev environment — equivalent to: pip install -e ".[dev]"
+# (pyproject.toml is the source of truth; runtime-only deps exclude torch/onnx,
+#  which is what the Docker runtime image installs.)
 numpy>=1.26
 scipy>=1.11
 scikit-learn>=1.3
 pyyaml>=6.0
 shapely>=2.0
-torch>=2.1
-onnx>=1.15
 onnxruntime>=1.16
 fastapi>=0.104
 uvicorn[standard]>=0.24
 websockets>=12.0
 tqdm>=4.66
 rich>=13.0
+# training ([train] extra)
+torch>=2.1
+onnx>=1.15
 # dev / test
 pytest>=7.4
 pytest-asyncio>=0.21
