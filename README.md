@@ -142,5 +142,5 @@ lidar-parking-model/
 | `GET /layout` | Lot geometry for rendering |
 | `GET /health` | Per-sensor point-density health |
 | `GET /eval` | Saved benchmark results |
-| `POST /control` | Set `{"dust_level": 0-1, "detector": "geometric"|"pillar"}` |
+| `POST /control` | Set `{"dust_level": 0-1, "detector": "geometric" or "pillar"}` |
 | `WS /stream` | Live bay states + ground truth + rolling accuracy, 20 Hz |
